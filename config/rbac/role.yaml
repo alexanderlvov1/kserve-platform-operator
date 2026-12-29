@@ -1,0 +1,32 @@
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: manager-role
+rules:
+- apiGroups:
+  - platform.kserveplatform.io
+  resources:
+  - kserveplatforms
+  verbs:
+  - create
+  - delete
+  - get
+  - list
+  - patch
+  - update
+  - watch
+- apiGroups:
+  - platform.kserveplatform.io
+  resources:
+  - kserveplatforms/finalizers
+  verbs:
+  - update
+- apiGroups:
+  - platform.kserveplatform.io
+  resources:
+  - kserveplatforms/status
+  verbs:
+  - get
+  - patch
+  - update

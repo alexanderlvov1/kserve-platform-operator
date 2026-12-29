@@ -1,0 +1,20 @@
+apiVersion: platform.kserveplatform.io/v1alpha1
+kind: KServePlatform
+metadata:
+  name: default
+spec:
+  version: v0.21.0
+  profile: enterprise
+  deploymentMode: RawDeployment
+  gpu:
+    enabled: true
+    resourceName: nvidia.com/gpu
+  observability:
+    enabled: true
+  namespaces:
+    - name: team-a
+    - name: team-b
+      quota:
+        cpu: "64"
+        memory: 256Gi
+        gpu: "8"

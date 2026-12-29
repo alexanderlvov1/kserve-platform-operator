@@ -1,0 +1,14 @@
+apiVersion: platform.kserveplatform.io/v1alpha1
+kind: KServePlatform
+metadata:
+  name: default
+spec:
+  version: v0.21.0
+  profile: local
+  deploymentMode: RawDeployment
+  gpu:
+    enabled: false
+  observability:
+    enabled: false
+  namespaces:
+    - name: team-a
