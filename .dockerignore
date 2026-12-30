@@ -12,3 +12,11 @@
 # Re-include Go module files
 !go.mod
 !go.sum
+
+# Source trees by name (the legacy builder does not re-include nested files via !**/*.go)
+!cmd
+!api
+!internal
+# Embedded pinned charts (go:embed charts/*/*.tgz)
+!internal/helm/charts/**/*.tgz
+**/*_test.go

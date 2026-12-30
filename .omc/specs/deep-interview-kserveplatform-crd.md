@@ -87,6 +87,7 @@ Greenfield. The repo holds only README.md (Swedish), LICENSE, and skills-lock.js
 - Behavior for `profile` differences (local vs enterprise values) is not specified beyond naming.
 - Serverless mode prerequisites (Knative) are assumed reported like other prerequisites.
 - Whether `observability.enabled` requires Prometheus Operator CRDs present (default: checked as a prerequisite).
+- GPU vendor neutrality is by resource name only (`spec.gpu.resourceName`); device plugins and vendor-specific serving runtime images are not chosen or installed by the operator (see docs/gpu.md).
 
 ## Ontology (Key Entities)
 | Entity | Type | Fields | Relationships |

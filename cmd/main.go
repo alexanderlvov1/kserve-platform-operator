@@ -20,15 +20,23 @@ import (
 	"crypto/tls"
 	"flag"
 	"os"
+	"time"
 
 	// Import all Kubernetes client auth plugins (e.g. Azure, GCP, OIDC, etc.)
 	// to ensure that exec-entrypoint and run can make use of them.
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
 
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
 	utilruntime "k8s.io/apimachinery/pkg/util/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	"sigs.k8s.io/controller-runtime/pkg/log/zap"
 	"sigs.k8s.io/controller-runtime/pkg/metrics/filters"
@@ -37,6 +45,7 @@ import (
 
 	platformv1alpha1 "github.com/kserve-platform/kserve-platform-operator/api/v1alpha1"
 	"github.com/kserve-platform/kserve-platform-operator/internal/controller"
+	"github.com/kserve-platform/kserve-platform-operator/internal/helm"
 	// +kubebuilder:scaffold:imports
 )
 
@@ -52,6 +61,13 @@ func init() {
 	// +kubebuilder:scaffold:scheme
 }
 
+func envOr(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
+
 // nolint:gocyclo
 func main() {
 	var metricsAddr string
@@ -60,6 +76,8 @@ func main() {
 	var webhookPort int
 	var enableLeaderElection bool
 	var probeAddr string
+	var readinessTimeout time.Duration
+	var operatorNamespace, kserveNamespace, certManagerNamespace string
 	var secureMetrics bool
 	var enableHTTP2 bool
 	var tlsOpts []func(*tls.Config)
@@ -82,6 +100,13 @@ func main() {
 	flag.StringVar(&metricsCertKey, "metrics-cert-key", "tls.key", "The name of the metrics server key file.")
 	flag.BoolVar(&enableHTTP2, "enable-http2", false,
 		"If set, HTTP/2 will be enabled for the metrics and webhook servers")
+	flag.DurationVar(&readinessTimeout, "readiness-timeout", controller.DefaultReadinessTimeout,
+		"How long KServe workloads may take to become ready, or a Helm release may stay pending, "+
+			"before it is treated as failed.")
+	flag.StringVar(&operatorNamespace, "operator-namespace", envOr("POD_NAMESPACE", "kserve-platform-system"),
+		"Namespace holding the Helm release Secrets (the operator's own namespace).")
+	flag.StringVar(&kserveNamespace, "kserve-namespace", "kserve", "Namespace the KServe charts are installed into.")
+	flag.StringVar(&certManagerNamespace, "cert-manager-namespace", "cert-manager", "Namespace cert-manager runs in.")
 	opts := zap.Options{
 		Development: true,
 	}
@@ -158,13 +183,27 @@ func main() {
 		metricsServerOptions.KeyName = metricsCertKey
 	}
 
-	mgr, err := ctrl.NewManager(ctrl.GetConfigOrDie(), ctrl.Options{
+	bootstrapSelector := labels.SelectorFromSet(labels.Set{controller.BootstrappedByLabel: controller.SingletonName})
+	restConfig := ctrl.GetConfigOrDie()
+	mgr, err := ctrl.NewManager(restConfig, ctrl.Options{
 		Scheme:                 scheme,
 		Metrics:                metricsServerOptions,
 		WebhookServer:          webhookServer,
 		HealthProbeBindAddress: probeAddr,
-		LeaderElection:         enableLeaderElection,
-		LeaderElectionID:       "593cc168.kserveplatform.io",
+		// Informers only see what the watches need: bootstrapped namespace objects, and managed
+		// Deployments in the KServe release namespace. Everything else is read uncached.
+		Cache: cache.Options{ByObject: map[client.Object]cache.ByObject{
+			&corev1.Namespace{}:           {Label: bootstrapSelector},
+			&corev1.ResourceQuota{}:       {Label: bootstrapSelector},
+			&corev1.LimitRange{}:          {Label: bootstrapSelector},
+			&networkingv1.NetworkPolicy{}: {Label: bootstrapSelector},
+			&rbacv1.RoleBinding{}:         {Label: bootstrapSelector},
+			&appsv1.Deployment{}: {Namespaces: map[string]cache.Config{
+				kserveNamespace: {LabelSelector: labels.SelectorFromSet(labels.Set{controller.ManagedLabel: "true"})},
+			}},
+		}},
+		LeaderElection:   enableLeaderElection,
+		LeaderElectionID: "593cc168.kserveplatform.io",
 		// LeaderElectionReleaseOnCancel defines if the leader should step down voluntarily
 		// when the Manager ends. This requires the binary to immediately end when the
 		// Manager is stopped, otherwise, this setting is unsafe. Setting this significantly
@@ -182,9 +221,22 @@ func main() {
 		os.Exit(1)
 	}
 
+	// The controllers use the record.EventRecorder interface of the old events API.
+	recorder := mgr.GetEventRecorderFor("kserveplatform-controller") //nolint:staticcheck // SA1019
 	if err := (&controller.KServePlatformReconciler{
-		Client: mgr.GetClient(),
-		Scheme: mgr.GetScheme(),
+		Client:               mgr.GetClient(),
+		Scheme:               mgr.GetScheme(),
+		Reader:               mgr.GetAPIReader(),
+		Recorder:             recorder,
+		KServeNamespace:      kserveNamespace,
+		OperatorNamespace:    operatorNamespace,
+		CertManagerNamespace: certManagerNamespace,
+		ReadinessTimeout:     readinessTimeout,
+		Helm: helm.NewClient(helm.Config{
+			RESTConfig:       restConfig,
+			StorageNamespace: operatorNamespace,
+			TargetNamespace:  kserveNamespace,
+		}),
 	}).SetupWithManager(mgr); err != nil {
 		setupLog.Error(err, "Failed to create controller", "controller", "kserveplatform")
 		os.Exit(1)

@@ -16,14 +16,27 @@ Anyone who can compromise the operator pod or its ServiceAccount token owns the 
 in a dedicated namespace, restrict who can edit its Deployment and `KServePlatform`, and keep the
 image pinned and scanned.
 
+**`update`/`patch` on `KServePlatform` must be restricted to cluster administrators.** The spec
+chooses which namespaces receive quota, network policy and an editor RoleBinding, and the
+annotations control uninstall behaviour. Anyone who can write it steers a cluster-admin-equivalent
+controller. `spec.namespaces[]` entries naming `kube-*`, `default` (CRD validation), the operator
+namespace, the KServe namespace, or an existing Namespace that was not bootstrapped by the operator
+(controller checks) are refused and reported as `Degraded=True/NamespaceRejected`.
+
+Deleting the CRDs, and with them every InferenceService, needs the annotation
+`platform.kserveplatform.io/delete-crds` set to the object's `metadata.uid`. `"true"` or any other
+value is ignored (Warning Event `DeleteCRDsIgnored`).
+
 ## What the rules are derived from
 
-1. Every kind rendered by `helm template` of the pinned `kserve-crd` and `kserve-resources`
-   charts (full verbs). The script fails on an unmapped kind.
+1. Every kind rendered by `helm template` of the pinned `kserve-crd`, `kserve-resources` and
+   `kserve-runtime-configs` (with `kserve.servingruntime.enabled=true`) charts (full verbs). The
+   script fails on an unmapped kind.
 2. Every rule in the roles those charts render (the operator must hold what it grants).
 3. Extras: `kserveplatforms` (+status/finalizers), events, nodes (read, GPU capacity),
    namespaces (no delete), ResourceQuota/LimitRange/NetworkPolicy, CRD read,
-   InferenceService list (uninstall guard), `escalate`/`bind` on roles and clusterroles.
+   InferenceService list (uninstall guard), ServiceMonitors (observability), `escalate`/`bind` on
+   roles and clusterroles.
 
 The operator does not install cert-manager or the network layer; prerequisite checks are reads.
 Rules for cert-manager `Issuer`/`Certificate` exist only because `kserve-resources` renders them.
@@ -31,8 +44,15 @@ Rules for cert-manager `Issuer`/`Certificate` exist only because `kserve-resourc
 ## Team access
 
 Teams get a namespaced RoleBinding to `kserve-platform-team-edit` (InferenceService/runtime
-management, read of pods/logs, Secrets in their namespace). Subjects come from the
-`spec.namespaces[]` entries; no identity provider integration.
+management, read of pods/logs, Secrets in their namespace). The subject is the group
+`kserve-platform:<namespace>:editors`, derived from the namespace name; it is not taken from the
+spec. Mapping users to that group is up to your identity provider.
+
+Caveat: `team-edit` can `create`, `get` and `list` Secrets in the namespace. That allows reading
+every ServiceAccount token Secret there and creating `kubernetes.io/service-account-token` Secrets,
+which mints a long-lived token for any ServiceAccount of that namespace. Treat members of the
+editors group as holding the permissions of every ServiceAccount in their namespace, and do not
+run privileged ServiceAccounts in team namespaces.
 
 ## Not verified
 

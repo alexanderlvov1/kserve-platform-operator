@@ -68,38 +68,36 @@ vet: ## Run go vet against code.
 
 .PHONY: test
 test: manifests generate fmt vet setup-envtest ## Run tests.
-	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $$(go list ./... | grep -v /e2e) -coverprofile cover.out $(if $(GINKGO_FOCUS),-ginkgo.focus='$(GINKGO_FOCUS)')
+	KUBEBUILDER_ASSETS="$(shell "$(ENVTEST)" use $(ENVTEST_K8S_VERSION) --bin-dir "$(LOCALBIN)" -p path)" go test $(if $(GINKGO_FOCUS),./internal/controller/...,$$(go list ./... | grep -v /e2e)) -coverprofile cover.out $(if $(GINKGO_FOCUS),-ginkgo.focus='$(GINKGO_FOCUS)')
 
-# TODO(user): To use a different vendor for e2e tests, modify the setup under 'tests/e2e'.
-# The default setup assumes Kind is pre-installed and builds/loads the Manager Docker image locally.
-# kubectl kuberc is disabled by default for test isolation; enable with:
-# - KUBECTL_KUBERC=true
-# CertManager is installed by default; skip with:
-# - CERT_MANAGER_INSTALL_SKIP=true
-KIND_CLUSTER ?= kserve-platform-operator-test-e2e
-
-.PHONY: setup-test-e2e
-setup-test-e2e: ## Set up a Kind cluster for e2e tests if it does not exist
-	@command -v $(KIND) >/dev/null 2>&1 || { \
-		echo "Kind is not installed. Please install Kind manually."; \
-		exit 1; \
-	}
-	@case "$$($(KIND) get clusters)" in \
-		*"$(KIND_CLUSTER)"*) \
-			echo "Kind cluster '$(KIND_CLUSTER)' already exists. Skipping creation." ;; \
-		*) \
-			echo "Creating Kind cluster '$(KIND_CLUSTER)'..."; \
-			$(KIND) create cluster --name $(KIND_CLUSTER) ;; \
-	esac
+# e2e runs against a dedicated kind cluster (never a real dev/prod cluster). All kubectl/helm calls in
+# test/e2e are pinned to the kind-$(KIND_CLUSTER) context. Set E2E_KEEP=true to keep the cluster for inspection.
+KIND_CLUSTER ?= kserve-platform-e2e
 
 .PHONY: test-e2e
-test-e2e: setup-test-e2e manifests generate fmt vet ## Run the e2e tests. Expected an isolated environment using Kind.
-	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) go test -tags=e2e ./test/e2e/ -v -ginkgo.v
-	$(MAKE) cleanup-test-e2e
+test-e2e: manifests generate fmt vet ## Run the kind e2e test: creates the cluster, runs the suite, deletes the cluster.
+	@command -v $(KIND) >/dev/null 2>&1 || { echo "kind is not installed"; exit 1; }
+	@$(KIND) get clusters 2>/dev/null | grep -qx '$(KIND_CLUSTER)' || $(MAKE) kind-up
+	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) go test -tags=e2e ./test/e2e/ -v -ginkgo.v -timeout 45m; \
+	rc=$$?; if [ "$$E2E_KEEP" != true ]; then $(MAKE) kind-down; fi; exit $$rc
 
-.PHONY: cleanup-test-e2e
-cleanup-test-e2e: ## Tear down the Kind cluster used for e2e tests
-	@$(KIND) delete cluster --name $(KIND_CLUSTER)
+# GPU e2e (vendor-parameterised by GPU_RESOURCE). See docs/gpu.md and docs/operations.md.
+# FAKE path: advertises GPU_RESOURCE (default amd.com/gpu) on a node of the dedicated kind cluster and
+# schedules a pause pod. NOT hardware verification.
+.PHONY: test-e2e-gpu-fake
+test-e2e-gpu-fake: manifests generate fmt vet ## GPU wiring e2e with a FAKE advertised resource on kind (not hardware verification).
+	@command -v $(KIND) >/dev/null 2>&1 || { echo "kind is not installed"; exit 1; }
+	@$(KIND) get clusters 2>/dev/null | grep -qx '$(KIND_CLUSTER)' || $(MAKE) kind-up
+	KIND=$(KIND) KIND_CLUSTER=$(KIND_CLUSTER) GPU_RESOURCE=$${GPU_RESOURCE:-amd.com/gpu} \
+	  go test -tags=e2e ./test/e2e/gpu/ -v -ginkgo.v -ginkgo.label-filter=fake -timeout 45m; \
+	rc=$$?; if [ "$$E2E_KEEP" != true ]; then $(MAKE) kind-down; fi; exit $$rc
+
+# REAL path: uses the CURRENT kubectl context and never creates a cluster. Skips (exit 0, visible SKIP)
+# unless a node reports allocatable > 0 for GPU_RESOURCE (default nvidia.com/gpu).
+.PHONY: test-e2e-gpu
+test-e2e-gpu: ## Run a vendor GPU tool in a pod on the CURRENT kubectl context; skips when no node has the GPU.
+	GPU_RESOURCE=$${GPU_RESOURCE:-nvidia.com/gpu} \
+	  go test -tags=e2e ./test/e2e/gpu/ -v -ginkgo.v -ginkgo.label-filter=real -timeout 45m
 
 ##@ KServe charts
 
@@ -128,7 +126,7 @@ helm-lint: ## Lint the operator Helm chart.
 	helm lint charts/kserve-platform-operator
 
 .PHONY: kind-up
-kind-up: ## Create the kind cluster from hack/kind-config.yaml (M5).
+kind-up: ## Create the kind cluster from hack/kind-config.yaml.
 	$(KIND) create cluster --name $(KIND_CLUSTER) --image $(KIND_NODE_IMAGE) --config hack/kind-config.yaml
 
 .PHONY: kind-down
@@ -247,7 +245,7 @@ ENVTEST_K8S_VERSION ?= $(shell v='$(call gomodver,k8s.io/api)'; \
   [ -n "$$v" ] || { echo "Set ENVTEST_K8S_VERSION manually (k8s.io/api replace has no tag)" >&2; exit 1; }; \
   printf '%s\n' "$$v" | sed -E 's/^v?[0-9]+\.([0-9]+).*/1.\1/')
 
-GOLANGCI_LINT_VERSION ?= v2.13.1
+GOLANGCI_LINT_VERSION ?= v2.16.0
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.
 $(KUSTOMIZE): $(LOCALBIN)

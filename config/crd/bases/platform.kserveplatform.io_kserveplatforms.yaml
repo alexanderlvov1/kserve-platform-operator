@@ -74,14 +74,26 @@ spec:
                     type: boolean
                   resourceName:
                     default: nvidia.com/gpu
-                    description: resourceName is the extended resource advertised
-                      by nodes.
+                    description: |-
+                      resourceName is the extended resource advertised by nodes, for example nvidia.com/gpu,
+                      amd.com/gpu or gpu.intel.com/i915. It must be a domain-qualified name (domain/name); names in
+                      kubernetes.io or requests. are reserved. GPU vendor neutrality is by this name only: the vendor
+                      device plugin and serving runtime images are not chosen or installed by the operator.
+                    maxLength: 253
                     minLength: 1
+                    pattern: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$
                     type: string
+                    x-kubernetes-validations:
+                    - message: resourceName must not be in the kubernetes.io namespace
+                      rule: '!(self.split(''/'')[0] == ''kubernetes.io'' || self.split(''/'')[0].endsWith(''.kubernetes.io''))'
+                    - message: resourceName must not start with requests.
+                      rule: '!self.startsWith(''requests.'')'
                 type: object
               namespaces:
-                description: namespaces lists team namespaces to bootstrap. Removing
-                  an entry never deletes the namespace.
+                description: |-
+                  namespaces lists team namespaces to bootstrap. Removing an entry never deletes the namespace.
+                  The operator and KServe namespaces, and namespaces that already exist without having been
+                  bootstrapped by this operator, are rejected and reported through the Degraded condition.
                 items:
                   description: NamespaceSpec describes one team namespace to bootstrap.
                   properties:
@@ -91,6 +103,10 @@ spec:
                       minLength: 1
                       pattern: ^[a-z0-9]([-a-z0-9]*[a-z0-9])?$
                       type: string
+                      x-kubernetes-validations:
+                      - message: reserved namespace names (kube-* and default) cannot
+                          be bootstrapped
+                        rule: '!self.startsWith(''kube-'') && self != ''default'''
                     quota:
                       description: quota overrides the profile's default ResourceQuota
                         values.

@@ -140,6 +140,13 @@ Plattformen ska kunna konfigurera exempelvis `nvidia.com/gpu` som
 resurs, tolerations, node selectors, affinity och resource limits. Den
 ska inte automatiskt installera drivrutiner på noder.
 
+Leverantörsneutraliteten gäller enbart resursnamnet: `spec.gpu.resourceName`
+kan vara t.ex. `nvidia.com/gpu`, `amd.com/gpu` eller `gpu.intel.com/i915`
+(domän/namn; `kubernetes.io` och `requests.` avvisas) och används för
+kapacitetskontrollen och ResourceQuota. Leverantörens device plugin och
+serving runtime-images (CUDA respektive ROCm) väljs eller installeras inte
+av operatorn. Se `docs/gpu.md` (engelska). Apple/Metal kan inte användas.
+
 ### 4. Flera profiler
 
 Skapa minst följande profiler:
@@ -265,6 +272,12 @@ scheduling eller CUDA inference.
 **Viktigt:** kontrollera att GPU:n syns inne i podden och att
 inference-processen faktiskt använder den. En pod som bara begär
 `nvidia.com/gpu` är inte i sig bevis på GPU-acceleration.
+
+`make test-e2e-gpu` kör ett leverantörsverktyg (t.ex. `nvidia-smi -L`) i en
+pod mot aktuell kubectl-kontext och hoppar över testet (SKIP) om ingen nod
+annonserar resursen; `make test-e2e-gpu-fake` låtsas bara annonsera en
+resurs på kind och är **inte** hårdvaruverifiering. Det riktiga testet är
+ännu inte körat på riktig GPU-hårdvara. Se `docs/operations.md`.
 
 ### Enterprise GPU-kluster
 

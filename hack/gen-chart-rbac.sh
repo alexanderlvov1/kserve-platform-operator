@@ -12,7 +12,8 @@ TMP="$(mktemp)"; trap 'rm -f "$TMP"' EXIT
 
 render() {
   for c in "$ROOT"/internal/helm/charts/"$KSERVE_VERSION"/*.tgz; do
-    helm template kserve "$c" --namespace kserve --include-crds
+    # kserve-runtime-configs renders nothing unless the ClusterServingRuntimes are enabled, as the operator does.
+    helm template kserve "$c" --namespace kserve --include-crds --set kserve.servingruntime.enabled=true
   done | yq -c 'select(.kind)'
 }
 
@@ -23,6 +24,7 @@ RULES="$(render | jq -s '
     ServiceAccount: ["", "serviceaccounts"], Deployment: ["apps", "deployments"],
     Certificate: ["cert-manager.io", "certificates"], Issuer: ["cert-manager.io", "issuers"],
     ClusterStorageContainer: ["serving.kserve.io", "clusterstoragecontainers"],
+    ClusterServingRuntime: ["serving.kserve.io", "clusterservingruntimes"],
     CustomResourceDefinition: ["apiextensions.k8s.io", "customresourcedefinitions"],
     MutatingWebhookConfiguration: ["admissionregistration.k8s.io", "mutatingwebhookconfigurations"],
     ValidatingWebhookConfiguration: ["admissionregistration.k8s.io", "validatingwebhookconfigurations"],
@@ -54,6 +56,7 @@ RULES="$(render | jq -s '
     {g: "networking.k8s.io", r: "networkpolicies", v: manage},
     {g: "apiextensions.k8s.io", r: "customresourcedefinitions", v: ["get","list","watch"]},
     {g: "serving.kserve.io", r: "inferenceservices", v: ["get","list","watch"]},  # uninstall guard
+    {g: "monitoring.coreos.com", r: "servicemonitors", v: manage},                # observability.enabled
     {g: "rbac.authorization.k8s.io", r: "clusterroles", v: ["escalate","bind"]},
     {g: "rbac.authorization.k8s.io", r: "roles", v: ["escalate","bind"]}
   ]

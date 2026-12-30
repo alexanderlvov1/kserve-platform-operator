@@ -1,4 +1,4 @@
-# Bound per team namespace by the operator (RoleBinding); subjects come from spec.namespaces[].
+# Bound per team namespace by the operator (RoleBinding) to the group kserve-platform:<namespace>:editors.
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:

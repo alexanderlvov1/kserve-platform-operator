@@ -33,7 +33,7 @@ var _ = Describe("KServePlatform CRD validation [AC1]", func() {
 		Expect(string(crd.Spec.Scope)).To(Equal("Cluster"))
 
 		prop := versionProp(crd)
-		var enum []string
+		enum := make([]string, 0, len(prop.Enum))
 		for _, raw := range prop.Enum {
 			var v string
 			Expect(json.Unmarshal(raw.Raw, &v)).To(Succeed())
@@ -46,7 +46,7 @@ var _ = Describe("KServePlatform CRD validation [AC1]", func() {
 
 	It("[AC1] accepts a valid object and applies defaults", func() {
 		p := newPlatform("default", "v0.21.0")
-		p.Spec.Namespaces = []platformv1alpha1.NamespaceSpec{{Name: "team-a"}, {Name: "team-b"}}
+		p.Spec.Namespaces = []platformv1alpha1.NamespaceSpec{{Name: teamA}, {Name: teamB}}
 		Expect(k8sClient.Create(ctx, p)).To(Succeed())
 		Expect(p.Spec.Profile).To(Equal(platformv1alpha1.ProfileLocal))
 		Expect(p.Spec.DeploymentMode).To(Equal(platformv1alpha1.DeploymentModeRaw))
@@ -64,6 +64,28 @@ var _ = Describe("KServePlatform CRD validation [AC1]", func() {
 		Expect(k8sClient.Create(ctx, p)).To(MatchError(ContainSubstring("deploymentMode")))
 	})
 
+	It("[AC1] accepts vendor extended resource names and rejects malformed or reserved ones", func() {
+		for _, name := range vendorGPUResources {
+			p := newPlatform("default", "v0.21.0")
+			p.Spec.GPU = platformv1alpha1.GPUSpec{Enabled: true, ResourceName: name}
+			Expect(k8sClient.Create(ctx, p)).To(Succeed(), name)
+			Expect(k8sClient.Delete(ctx, p)).To(Succeed(), name)
+		}
+		for _, name := range []string{"gpu", "NVIDIA.com/gpu", "nvidia.com/", "/gpu", "nvidia.com/gpu/x", "nvidia.com/-gpu"} {
+			p := newPlatform("default", "v0.21.0")
+			p.Spec.GPU = platformv1alpha1.GPUSpec{Enabled: true, ResourceName: name}
+			Expect(k8sClient.Create(ctx, p)).To(MatchError(ContainSubstring("resourceName")), name)
+		}
+		for _, name := range []string{"kubernetes.io/gpu", "foo.kubernetes.io/gpu"} {
+			p := newPlatform("default", "v0.21.0")
+			p.Spec.GPU = platformv1alpha1.GPUSpec{Enabled: true, ResourceName: name}
+			Expect(k8sClient.Create(ctx, p)).To(MatchError(ContainSubstring("kubernetes.io namespace")), name)
+		}
+		p := newPlatform("default", "v0.21.0")
+		p.Spec.GPU = platformv1alpha1.GPUSpec{Enabled: true, ResourceName: "requests.foo/gpu"}
+		Expect(k8sClient.Create(ctx, p)).To(MatchError(ContainSubstring("requests.")))
+	})
+
 	It("[AC1] rejects an unsupported version", func() {
 		Expect(k8sClient.Create(ctx, newPlatform("default", "v0.20.0"))).To(MatchError(ContainSubstring("version")))
 	})
@@ -75,7 +97,7 @@ var _ = Describe("KServePlatform CRD validation [AC1]", func() {
 
 	It("[AC1] rejects duplicate namespaces[].name", func() {
 		p := newPlatform("default", "v0.21.0")
-		p.Spec.Namespaces = []platformv1alpha1.NamespaceSpec{{Name: "team-a"}, {Name: "team-a"}}
+		p.Spec.Namespaces = []platformv1alpha1.NamespaceSpec{{Name: teamA}, {Name: teamA}}
 		Expect(k8sClient.Create(ctx, p)).To(MatchError(ContainSubstring("Duplicate value")))
 	})
 
@@ -83,6 +105,14 @@ var _ = Describe("KServePlatform CRD validation [AC1]", func() {
 		p := newPlatform("default", "v0.21.0")
 		p.Spec.Namespaces = []platformv1alpha1.NamespaceSpec{{Name: "Team_A"}}
 		Expect(k8sClient.Create(ctx, p)).To(MatchError(ContainSubstring("namespaces")))
+	})
+
+	It("[AC5] rejects reserved namespace names kube-* and default", func() {
+		for _, name := range []string{"kube-system", "kube-public", "default"} {
+			p := newPlatform("default", "v0.21.0")
+			p.Spec.Namespaces = []platformv1alpha1.NamespaceSpec{{Name: name}}
+			Expect(k8sClient.Create(ctx, p)).To(MatchError(ContainSubstring("reserved namespace names")), name)
+		}
 	})
 
 	It("[AC1] rejects a semver downgrade v0.21.10 -> v0.21.9 and accepts the upgrade v0.21.9 -> v0.21.10", func() {

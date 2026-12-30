@@ -8,7 +8,7 @@ source "$ROOT/hack/versions.env"
 DEST="$ROOT/internal/helm/charts/$KSERVE_VERSION"
 SUMS="$ROOT/internal/helm/charts/SHA256SUMS"
 mkdir -p "$DEST"
-for chart in kserve-crd kserve-resources; do
+for chart in kserve-crd kserve-resources kserve-runtime-configs; do
   rm -f "$DEST/$chart-${KSERVE_VERSION#v}.tgz" "$DEST/$chart-$KSERVE_VERSION.tgz"
   helm pull "oci://ghcr.io/kserve/charts/$chart" --version "$KSERVE_VERSION" --destination "$DEST"
 done

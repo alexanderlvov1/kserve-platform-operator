@@ -67,6 +67,8 @@ const (
 	ReasonUninstallFailed         = "UninstallFailed"
 	ReasonReconciled              = "Reconciled"
 	ReasonDisabled                = "Disabled"
+	ReasonNotReady                = "NotReady"
+	ReasonNamespaceRejected       = "NamespaceRejected"
 )
 
 // GPUSpec configures GPU awareness. It never installs drivers.
@@ -75,9 +77,16 @@ type GPUSpec struct {
 	// +optional
 	Enabled bool `json:"enabled,omitempty"`
 
-	// resourceName is the extended resource advertised by nodes.
+	// resourceName is the extended resource advertised by nodes, for example nvidia.com/gpu,
+	// amd.com/gpu or gpu.intel.com/i915. It must be a domain-qualified name (domain/name); names in
+	// kubernetes.io or requests. are reserved. GPU vendor neutrality is by this name only: the vendor
+	// device plugin and serving runtime images are not chosen or installed by the operator.
 	// +kubebuilder:default="nvidia.com/gpu"
 	// +kubebuilder:validation:MinLength=1
+	// +kubebuilder:validation:MaxLength=253
+	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?/[A-Za-z0-9]([-A-Za-z0-9_.]*[A-Za-z0-9])?$`
+	// +kubebuilder:validation:XValidation:rule="!(self.split('/')[0] == 'kubernetes.io' || self.split('/')[0].endsWith('.kubernetes.io'))",message="resourceName must not be in the kubernetes.io namespace"
+	// +kubebuilder:validation:XValidation:rule="!self.startsWith('requests.')",message="resourceName must not start with requests."
 	// +optional
 	ResourceName string `json:"resourceName,omitempty"`
 }
@@ -109,6 +118,7 @@ type NamespaceSpec struct {
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
 	// +kubebuilder:validation:Pattern=`^[a-z0-9]([-a-z0-9]*[a-z0-9])?$`
+	// +kubebuilder:validation:XValidation:rule="!self.startsWith('kube-') && self != 'default'",message="reserved namespace names (kube-* and default) cannot be bootstrapped"
 	// +required
 	Name string `json:"name"`
 
@@ -142,6 +152,8 @@ type KServePlatformSpec struct {
 	Observability ObservabilitySpec `json:"observability,omitzero"`
 
 	// namespaces lists team namespaces to bootstrap. Removing an entry never deletes the namespace.
+	// The operator and KServe namespaces, and namespaces that already exist without having been
+	// bootstrapped by this operator, are rejected and reported through the Degraded condition.
 	// +listType=map
 	// +listMapKey=name
 	// +optional
