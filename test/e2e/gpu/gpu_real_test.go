@@ -97,9 +97,21 @@ var _ = Describe("GPU on a real cluster (current kubectl context)", Ordered, Lab
 		_, ok = testImage(res)
 		Expect(ok).To(BeTrue(), "set GPU_TEST_IMAGE: no default image carrying the vendor tool for %s", res)
 
+		// An existing Deployment is not enough: it may never have become Available (for example the
+		// image was not loaded into the cluster). Install only when it does not exist at all.
 		if _, err := kubectlIn("", "-n", operatorNamespace, "get", "deploy", operatorRelease); err != nil {
 			installOperator("", false)
 		}
+		image := managerImage
+		if v := os.Getenv("OPERATOR_IMAGE"); v != "" {
+			image = v
+		}
+		_, err = kubectlIn("", "-n", operatorNamespace, "rollout", "status", "deploy/"+operatorRelease, "--timeout=2m")
+		Expect(err).NotTo(HaveOccurred(),
+			"the operator Deployment did not become Available within 2m. If its pod shows ErrImagePull or ImagePullBackOff, "+
+				"the image %q is not available to the cluster: build and load it, for example "+
+				"`make docker-build IMG=%s && minikube image load %s`, then `kubectl -n %s rollout restart deploy/%s`",
+			image, image, image, operatorNamespace, operatorRelease)
 		if _, err := kubectlIn("", "get", "kserveplatform", "default"); err != nil {
 			createdPlatform = true
 		}

@@ -23,4 +23,4 @@ Apple Silicon / Metal is not usable: there is no Kubernetes device plugin exposi
 Verification status: see [compatibility.md](compatibility.md) and the GPU e2e section of [operations.md](operations.md).
 The `[AC11]` envtest specs cover nvidia, AMD and Intel resource names with the fake Helm client and fake nodes;
 `make test-e2e-gpu-fake` covers scheduler and quota accounting on kind with a faked resource; neither is hardware
-verification, and `make test-e2e-gpu` has not been run on a real GPU.
+verification, and `make test-e2e-gpu` has been run once, passing, on an NVIDIA RTX 4050 under WSL2 with minikube (maintainer-reported); it has not been run on AMD or Intel hardware.

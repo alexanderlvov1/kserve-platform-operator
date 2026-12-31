@@ -74,8 +74,21 @@ if the node does not advertise the resource, install the vendor device plugin yo
 `make test-e2e-gpu`. A 6 GB card is enough for `nvidia-smi -L`; it says nothing about whether a given model fits.
 
 WSL2 caveats: the NVIDIA driver lives on the Windows host and WSL2 exposes the GPU through `/usr/lib/wsl`, which
-needs Docker with the NVIDIA runtime inside WSL2 and a minikube/device-plugin setup that supports it; the NVIDIA GPU
-Operator is too heavy for WSL2 with 6 GB. Whether a WSL2 GPU is advertised as `nvidia.com/gpu` depends on that setup.
+needs Docker with the NVIDIA runtime inside WSL2 and a minikube/device-plugin setup that supports it. The NVIDIA GPU
+Operator is a poor fit there because it manages the driver and container toolkit, which on WSL2 belong to the Windows
+host; the plain NVIDIA device plugin is the simpler route. VRAM size is not the reason. Whether a WSL2 GPU is advertised
+as `nvidia.com/gpu` depends on that setup.
 
-Not verified: the real path has not been run on any GPU hardware by the authors; AMD and Intel are covered only by
-the fake path and envtest; no serving runtime (CUDA or ROCm image) has been run with an InferenceService on a GPU.
+Image availability: the real path installs the operator chart with image `kserve-platform-operator:e2e`, which exists only
+in your local Docker. Load it into the cluster first (`make docker-build IMG=kserve-platform-operator:e2e &&
+minikube image load kserve-platform-operator:e2e`); otherwise the pod stays in `ErrImagePull`/`ImagePullBackOff`, the
+`KServePlatform` never becomes Ready, and the operator Deployment never becomes Available. The test waits up to 2m for the
+Deployment and fails with this hint. If a `KServePlatform` was left behind while the operator was down, its finalizer
+keeps it in `Terminating` until the operator runs again.
+
+Recorded result (maintainer-run, reported to the authors, full verbose log not reviewed): `make test-e2e-gpu` on
+WSL2 with an RTX 4050 (6 GB) and minikube configured with GPU support, 16 GB RAM and 4 CPUs: 2 real specs passed
+(`KServePlatform` Ready with the GPU prerequisite satisfied; pod requesting 1 `nvidia.com/gpu` ran `nvidia-smi -L` and exited 0).
+The 4 other specs are the fake-resource specs, which run under `make test-e2e-gpu-fake` and are reported as skipped here.
+Exact minikube, device-plugin and driver versions were not recorded. Not verified: AMD and Intel are covered only by the
+fake path and envtest; no serving runtime (CUDA or ROCm image) has been run with an InferenceService on a GPU.
